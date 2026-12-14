@@ -18,7 +18,7 @@ class Particle {
   }
 
   isDead() {
-    return this.dead || this.pos.y > height || this.pos.x < -50 || this.pos.x > width + 50;
+    return this.dead || this.pos.y > height || this.pos.x < -300 || this.pos.x > width + 300;
   }
 
   // 떨어지는 빗줄기: 움직이는 방향으로 짧은 선

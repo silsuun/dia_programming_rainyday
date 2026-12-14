@@ -22,16 +22,23 @@ class Puddle extends Interactor {
     this.maxRx = maxRx;
     this.targetRx = rx;     // 방울을 받으면 먼저 커지고, rx가 서서히 따라감
     this.strength = 0.5;    // 끌어당기는 힘
-    this.growth = 120;      // 방울 하나가 늘리는 면적 (rx² 기준)
+    this.targetX = x;       // 방울이 많이 떨어진 쪽으로 중심이 옮겨감
+    this.growth = 40;       // 방울 하나가 늘리는 면적 (rx² 기준)
     this.ripples = [];
   }
 
   // 방울 하나만큼 면적이 늘어남 (반지름이 아니라 면적이 일정하게 늘어남)
-  absorb() {
-    this.targetRx = min(sqrt(this.targetRx * this.targetRx + this.growth), this.maxRx);
+  // 방울이 떨어진 쪽(x)이 더 많이 넓어지고, 반대쪽 가장자리는 덜 움직임
+  absorb(x) {
+    let before = this.targetRx;
+    this.targetRx = min(sqrt(before * before + this.growth), this.maxRx);
+    let side = constrain((x - this.pos.x) / this.rx, -1, 1); // -1: 왼쪽 끝, 1: 오른쪽 끝
+    this.targetX += side * (this.targetRx - before);
+    this.targetX = constrain(this.targetX, this.targetRx, width - this.targetRx); // 화면 안에 머물기
   }
 
   update() {
+    this.pos.x = lerp(this.pos.x, this.targetX, 0.05);
     this.rx = lerp(this.rx, this.targetRx, 0.05);
     this.ry = this.rx * this.ratio;
   }
@@ -62,7 +69,7 @@ class Puddle extends Interactor {
     let x = p.pos.x, y = p.groundY;
     if (!this.contains(x, y)) return; // 웅덩이 밖 맨땅
 
-    this.absorb();
+    this.absorb(x);
     this.ripples.push({ x, y, born: millis() });
     this.light.flash("drop", x, y, color(200, 220, 255), 10); // 떨어진 순간 작게 반짝
   }
