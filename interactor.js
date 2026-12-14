@@ -13,17 +13,16 @@ class Interactor {
 // 방울을 받을수록 면적이 커지고, 면적이 클수록 더 세게 끌어당김
 class Puddle extends Interactor {
   // rx, ry: 처음 크기 / maxRx: 다 자랐을 때 가로 반지름
-  // onDrop(x, y): 웅덩이에 방울이 떨어졌을 때 부를 함수 (sketch가 가로등을 만듦)
-  constructor(x, y, rx, ry, maxRx, light, onDrop) {
+  constructor(x, y, rx, ry, maxRx, light) {
     super(x, y, light);
     this.rx = rx;
     this.ry = ry;
     this.ratio = ry / rx;   // 납작한 정도 (자라도 그대로)
+    this.startRx = rx;      // 처음 크기 (얼마나 자랐는지 비교용)
     this.maxRx = maxRx;
     this.targetRx = rx;     // 방울을 받으면 먼저 커지고, rx가 서서히 따라감
     this.strength = 0.5;    // 끌어당기는 힘
     this.growth = 120;      // 방울 하나가 늘리는 면적 (rx² 기준)
-    this.onDrop = onDrop;
     this.ripples = [];
   }
 
@@ -66,7 +65,6 @@ class Puddle extends Interactor {
     this.absorb();
     this.ripples.push({ x, y, born: millis() });
     this.light.flash("drop", x, y, color(200, 220, 255), 10); // 떨어진 순간 작게 반짝
-    this.onDrop(x, y);
   }
 
   // 웅덩이 모양으로 잘라서 그리기 (가로등 그림자가 웅덩이 밖으로 안 나가게)
@@ -108,44 +106,27 @@ class Puddle extends Interactor {
   }
 }
 
-// 물에 비친 가로등: 웅덩이에 떨어진 방울 자리에 생김 (끌어당기지 않고 빛나기만 함)
+// 물에 비친 가로등: 웅덩이가 넓어지면 가장자리에 하나씩 늘어남 (끌어당기지 않고 빛나기만 함)
 class Lamp extends Interactor {
-  static count = 0;
-
   constructor(x, y, light) {
     super(x, y, light);
-    this.id = Lamp.count++;
     this.r = 40;          // 이 거리 안을 지나가면 살짝 밝아짐
     // 대부분 주황빛 나트륨등, 가끔 하얀 등
     this.col = random() < 0.8 ? color(255, random(150, 200), random(60, 110)) : color(210, 225, 255);
     this.seed = random(1000);
     this.grow = 0;        // 0 → 1: 처음 생길 때 서서히 켜짐
-    this.boost = 0;       // 방울을 맞으면 잠깐 밝아짐
-    this.life = 1;        // 꺼지는 중이면 1 → 0
-    this.fading = false;
-    this.lastHit = millis();
+    this.boost = 0;       // 방울이 가까이 지나가면 잠깐 밝아짐
   }
 
   interact(p) {
     if (this.pos.dist(p.pos) < this.r) this.boost = max(this.boost, 0.5);
   }
 
-  // 근처에 방울이 또 떨어짐 → 더 밝아지고 오래 남음
-  brighten() {
-    this.boost = 1;
-    this.lastHit = millis();
-  }
-
-  isGone() {
-    return this.fading && this.life <= 0;
-  }
-
   show() {
     this.grow = min(this.grow + 0.04, 1);
     this.boost *= 0.94;
-    if (this.fading) this.life -= 0.01;
 
-    let a = this.grow * max(this.life, 0) * (0.75 + 0.25 * this.boost);
+    let a = this.grow * (0.75 + 0.25 * this.boost);
     let s = 0.6 + 0.4 * this.grow + 0.3 * this.boost;
     let r = red(this.col), g = green(this.col), b = blue(this.col);
     let x = this.pos.x, y = this.pos.y;
