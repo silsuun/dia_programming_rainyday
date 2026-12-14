@@ -4,6 +4,7 @@
 // - 비는 여러 방향으로 겹쳐 내리고, 방울이 많이 떨어진 쪽으로 웅덩이가 더 넓어짐
 // - 처음부터 비가 계속 내리고 있음
 // - 마우스 누르기: 그 둘레에 비를 더하기 / 마우스 휠: 떨어지는 양
+// - 슬라이더: 웅덩이가 빗방울을 끌어들이는 힘 (0이면 끌어들이지 않음)
 
 const LAMP_AREA = 3600;  // 면적이 이만큼 늘 때마다 가로등 하나 (rx² 기준, 빗방울 90개)
 const LAMP_EDGE = 0.85;  // 가로등이 생기는 자리 (0: 웅덩이 중심, 1: 맨 가장자리)
@@ -12,6 +13,7 @@ let ps;          // 빗방울 파티클 시스템
 let puddle;      // 물 웅덩이
 let lamps = [];  // 물에 비친 가로등들
 let light;       // 방울이 웅덩이에 떨어진 순간의 작은 반짝임
+let pullSlider;  // 웅덩이가 끌어들이는 힘을 조절하는 슬라이더
 
 function setup() {
   createCanvas(600, 500);
@@ -19,6 +21,10 @@ function setup() {
   puddle = new Puddle(width / 2, 420, 40, 8, 240, light); // 가로 반지름 40 → 최대 240
   ps = new ParticleSystem(360);
   setFlow(3);
+
+  pullSlider = createSlider(0, 3, puddle.strength, 0.1); // 최소, 최대, 처음 값, 간격
+  pullSlider.position(110, 28);
+  pullSlider.size(140);
 
   // 시작할 때 이미 비가 내리고 있도록 1.5초쯤 미리 내려둠
   for (let i = 0; i < 90; i++) {
@@ -32,8 +38,10 @@ function draw() {
 
   // 비는 항상 내리고, 누르고 있는 동안 마우스 둘레에 비가 더해짐
   ps.rain();
-  if (mouseIsPressed) ps.drip(mouseX, mouseY);
+  let usingSlider = pullSlider.elt.matches(":active"); // 슬라이더를 잡고 있을 때는 비를 더하지 않음
+  if (mouseIsPressed && !usingSlider) ps.drip(mouseX, mouseY);
 
+  puddle.strength = pullSlider.value();
   puddle.update();
   addLamp();
   puddle.show();
@@ -47,6 +55,8 @@ function draw() {
   noStroke();
   fill(255, 120);
   text("누르기: 비 더하기 | 휠: 더하는 양 " + ps.flow + " | 가로등 " + lamps.length, 10, 20);
+  text("끌어들이는 힘", 10, 42);
+  text(nf(puddle.strength, 1, 1), 260, 42);
 }
 
 // 밤하늘 → 젖은 아스팔트

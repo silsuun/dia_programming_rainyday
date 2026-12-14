@@ -33,6 +33,11 @@
 
 새로운 것이 위. 모두 2026-12-15.
 
+### 7. 끌어들이는 힘을 조절하는 슬라이더
+
+- 생각: 웅덩이가 끌어당기고 있는지 잘 모를 수 있다. 힘을 직접 바꿔보면 끌어들임이 눈에 보인다.
+- `sketch.js`: `pullSlider`(0~3, 처음 값 0.5) 추가, 매 프레임 `puddle.strength`에 넣음. 슬라이더를 잡고 있을 때는 비가 더해지지 않음.
+
 ### 6. 비를 덜 흩어지게, 마우스 비는 곧게
 
 - 생각: 비가 너무 사방으로 내렸다. 겹침은 남기되 기울기는 살짝만. 마우스로 더하는 비는 위에서 아래로 내린다.
@@ -85,6 +90,7 @@ python -m http.server 8123
 | (시작) | 이미 비가 내리고 있음 — 작은 웅덩이가 저절로 천천히 자람 (약 2분) |
 | 마우스 누르기 | 누르는 동안 그 둘레에 위에서 아래로 곧게 내리는 비가 더해짐 (땅이나 웅덩이를 누르면 바로 그 자리에 떨어짐) |
 | 마우스 휠 | 마우스로 더하는 비의 양 (1~10, 1당 1초에 약 4방울). 항상 내리는 비는 그대로 |
+| 슬라이더 | 웅덩이가 끌어들이는 힘 (0~3, 처음 값 0.5). 0이면 끌어들이지 않아 비가 제 방향대로 떨어짐 |
 
 ## 규칙
 
@@ -132,7 +138,8 @@ sketch.js
 - 항상 내리는 비의 기울기와 겹의 수: `particle_system.js`의 `RAIN_DIRECTIONS`
 - 항상 내리는 비의 양: `particle_system.js`의 `BASE_RAIN`
 - 마우스로 더하는 비의 양: `particle_system.js`의 `this.flow * 4 / 60`
-- 웅덩이가 끌어당기는 힘 / 방울 하나당 늘어나는 면적: `interactor.js` `Puddle`의 `this.strength`, `this.growth`
+- 웅덩이가 끌어당기는 힘: 화면의 슬라이더. 처음 값은 `interactor.js` `Puddle`의 `this.strength`, 범위는 `sketch.js`의 `createSlider`
+- 방울 하나당 늘어나는 면적: `interactor.js` `Puddle`의 `this.growth`
 - 웅덩이 위치/처음 크기/최대 크기: `sketch.js`의 `new Puddle(width / 2, 420, 40, 8, 240, ...)`
 - 가로등 하나가 생기는 데 필요한 면적 / 가장자리에 붙는 정도: `sketch.js`의 `LAMP_AREA`, `LAMP_EDGE`
 - 가로등이 반짝이는 거리: `interactor.js` `Lamp`의 `this.r`
