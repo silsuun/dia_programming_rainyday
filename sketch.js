@@ -1,6 +1,6 @@
 // 비 오는 밤, 물 웅덩이에 비친 가로등
 // - 빗방울이 웅덩이에 떨어질 때마다 그 자리에 물에 비친 가로등이 하나씩 생김
-// - 이미 생긴 가로등은 빗방울을 끌어당김 → 방울이 모이는 곳의 가로등은 더 밝게, 오래 남음
+// - 웅덩이는 빗방울을 끌어들이는 attractor: 처음엔 작고, 방울을 받을수록 면적과 끌어당기는 힘이 커짐
 // - 처음엔 비가 오지 않음
 // - 마우스 누르기: 그 자리에서 물방울 떨어뜨리기 / 마우스 휠: 떨어지는 양
 
@@ -16,7 +16,7 @@ let light;       // 방울이 웅덩이에 떨어진 순간의 작은 반짝임
 function setup() {
   createCanvas(600, 500);
   light = new Light();
-  puddle = new Puddle(width / 2, 420, 240, 50, light, addLamp);
+  puddle = new Puddle(width / 2, 420, 40, 8, 240, light, addLamp); // 가로 반지름 40 → 최대 240
   ps = new ParticleSystem(360);
   setFlow(3);
 }
@@ -30,6 +30,7 @@ function draw() {
   // 꺼진 가로등 정리
   lamps = lamps.filter((l) => !l.isGone());
 
+  puddle.update();
   puddle.show();
   puddle.clip(() => {
     for (let l of lamps) l.show();

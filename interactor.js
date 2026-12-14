@@ -9,15 +9,43 @@ class Interactor {
   show() {}
 }
 
-// 물 웅덩이: 빗방울이 떨어지면 물결이 퍼지고, 그 자리에 가로등이 비침
+// 물 웅덩이: 빗방울이 모인 곳이자, 빗방울을 끌어들이는 attractor
+// 방울을 받을수록 면적이 커지고, 면적이 클수록 더 세게 끌어당김
 class Puddle extends Interactor {
+  // rx, ry: 처음 크기 / maxRx: 다 자랐을 때 가로 반지름
   // onDrop(x, y): 웅덩이에 방울이 떨어졌을 때 부를 함수 (sketch가 가로등을 만듦)
-  constructor(x, y, rx, ry, light, onDrop) {
+  constructor(x, y, rx, ry, maxRx, light, onDrop) {
     super(x, y, light);
     this.rx = rx;
     this.ry = ry;
+    this.ratio = ry / rx;   // 납작한 정도 (자라도 그대로)
+    this.maxRx = maxRx;
+    this.targetRx = rx;     // 방울을 받으면 먼저 커지고, rx가 서서히 따라감
+    this.strength = 0.5;    // 끌어당기는 힘
+    this.growth = 120;      // 방울 하나가 늘리는 면적 (rx² 기준)
     this.onDrop = onDrop;
     this.ripples = [];
+  }
+
+  // 방울 하나만큼 면적이 늘어남 (반지름이 아니라 면적이 일정하게 늘어남)
+  absorb() {
+    this.targetRx = min(sqrt(this.targetRx * this.targetRx + this.growth), this.maxRx);
+  }
+
+  update() {
+    this.rx = lerp(this.rx, this.targetRx, 0.05);
+    this.ry = this.rx * this.ratio;
+  }
+
+  // 힘 = strength × 면적 / 거리² → 웅덩이가 커질수록 더 멀리서도 끌려옴
+  attract(p) {
+    if (this.contains(p.pos.x, p.groundY)) return; // 이미 웅덩이 위에 있음
+    let dx = this.pos.x - p.pos.x;
+    let dy = this.pos.y - p.groundY; // 땅 위의 앞뒤 거리
+    let d = max(sqrt(dx * dx + dy * dy), 30);
+    let f = min((this.strength * this.rx * this.ry) / (d * d), 0.3);
+    p.applyForce(createVector((f * dx) / d, 0)); // 옆으로 휘어짐
+    p.groundY += dy * f * 0.5;                   // 떨어질 깊이도 웅덩이 쪽으로
   }
 
   contains(x, y) {
@@ -27,11 +55,15 @@ class Puddle extends Interactor {
   }
 
   interact(p) {
-    if (p.pos.y < p.groundY) return;
+    if (p.pos.y < p.groundY) {
+      this.attract(p); // 아직 떨어지는 중
+      return;
+    }
     p.dead = true; // 땅에 닿은 방울은 사라짐
     let x = p.pos.x, y = p.groundY;
     if (!this.contains(x, y)) return; // 웅덩이 밖 맨땅
 
+    this.absorb();
     this.ripples.push({ x, y, born: millis() });
     this.light.flash("drop", x, y, color(200, 220, 255), 10); // 떨어진 순간 작게 반짝
     this.onDrop(x, y);
@@ -76,14 +108,13 @@ class Puddle extends Interactor {
   }
 }
 
-// 물에 비친 가로등: 웅덩이에 떨어진 방울 자리에 생기고, 빗방울을 끌어당김
+// 물에 비친 가로등: 웅덩이에 떨어진 방울 자리에 생김 (끌어당기지 않고 빛나기만 함)
 class Lamp extends Interactor {
   static count = 0;
 
   constructor(x, y, light) {
     super(x, y, light);
     this.id = Lamp.count++;
-    this.strength = 800;
     this.r = 40;          // 이 거리 안을 지나가면 살짝 밝아짐
     // 대부분 주황빛 나트륨등, 가끔 하얀 등
     this.col = random() < 0.8 ? color(255, random(150, 200), random(60, 110)) : color(210, 225, 255);
@@ -96,10 +127,7 @@ class Lamp extends Interactor {
   }
 
   interact(p) {
-    let dir = p5.Vector.sub(this.pos, p.pos); // 가로등 쪽 방향
-    let d = max(dir.mag(), 30);
-    p.applyForce(dir.setMag(min(this.strength / (d * d), 0.5)));
-    if (d < this.r) this.boost = max(this.boost, 0.5);
+    if (this.pos.dist(p.pos) < this.r) this.boost = max(this.boost, 0.5);
   }
 
   // 근처에 방울이 또 떨어짐 → 더 밝아지고 오래 남음
