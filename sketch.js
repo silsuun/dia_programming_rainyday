@@ -149,12 +149,21 @@ function drawBox() {
 // 패널에서 보고 있는 수신: 땅 위에서 보낸 곳(TX)과 받는 곳(RX)을 표시
 function drawWatched() {
   // 빗방울이 떨어진 자리(송수신기)마다 남아 있는 동안 흐린 점 — 점점 옅어짐
-  noStroke();
+  // + 중첩에 끌려 움직인 길을 꼬리로 (최근 것일수록 진하게)
   for (let m of water.nodes) {
     let a = 1 - (frameCount - m.born) / water.nodeLife;
-    fill(200, 220, 255, 140 * a);
-    ellipse(m.x, m.y, 4, 2);
+    let tr = m.trail || [];
+    strokeWeight(2);
+    for (let i = 1; i < tr.length; i++) {
+      stroke(210, 230, 255, 230 * a * (i / tr.length));
+      line(tr[i - 1][0], tr[i - 1][1], tr[i][0], tr[i][1]);
+    }
+    if (tr.length) line(tr[tr.length - 1][0], tr[tr.length - 1][1], m.x, m.y);
+    noStroke();
+    fill(230, 240, 255, 255 * a);
+    ellipse(m.x, m.y, 8, 4);
   }
+  strokeWeight(1);
 
   let n = water.watch;
   if (!n) return;
@@ -220,13 +229,15 @@ function drawScope() {
   let step = water.duration / w;
   for (let px = 0; px <= (t / water.duration) * w; px++) {
     let i = min(floor((px * step) / water.bitLen), water.bitCount - 1);
-    vertex(x0 + px, mid - Math.sin(phase) * 20);
+    // 다른 파동이 섞여 든 간섭까지 더한 실제로 받은 물결 (너무 튀지 않게 자름)
+    let q = n.rx.noise[floor(px * step)] || 0;
+    vertex(x0 + px, mid - constrain(Math.sin(phase) + q * 0.5, -1.6, 1.6) * 20);
     phase += (rxb[i] ? water.freq1 : water.freq0) * step;
   }
   endShape();
   strokeWeight(1);
 
-  // 칸마다 읽은 비트 — 밀려서 틀어진 비트는 그 칸 위에 선, 아래에 "밀림"
+  // 칸마다 읽은 비트 — 틀어진 비트는 그 칸 위에 선, 아래에 까닭("밀림" 또는 "간섭")
   textAlign(CENTER, BASELINE);
   for (let i = 0; i < got; i++) {
     let cx = x0 + i * bw + bw / 2;
@@ -237,7 +248,7 @@ function drawScope() {
     if (n.rx.hits[i]) {
       textSize(10);
       fill(255, 110);
-      text("밀림", cx, mid + 56);
+      text(n.rx.hits[i], cx, mid + 56); // "밀림" 또는 "간섭"
       stroke(255, 120);
       line(x0 + i * bw + 4, mid + 28, x0 + (i + 1) * bw - 4, mid + 28);
     }

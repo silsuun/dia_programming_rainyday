@@ -50,13 +50,54 @@ class Water extends Interactor {
       }
     }
 
+    // 끌려가기: 파동이 된 빗방울이 중첩이 센 쪽으로 움직임
+    this.driftPull = 6;     // 중첩의 기울기에 끌리는 정도
+    this.driftDamp = 0.9;   // 움직임이 잦아드는 정도
+    this.driftMax = 1.2;   // 가장 빠른 움직임 (px/프레임)
+
     // 밀어내기: 수면을 밟는 발걸음 하나하나가 고리 모양으로 퍼지며 물결의 흐름을 바깥으로 밀어냄
     this.pushes = [];       // 발걸음 { x, y, born, str }
     this.pushSpeed = 2;     // 밀어내는 고리가 퍼지는 빠르기 (땅 위 px/프레임)
     this.pushWidth = 15;    // 밀어내는 고리의 두께 (땅 위 px) — 좁게: 밀리는 영역은 작게
     this.pushLife = 35;    // 한 발걸음이 밀어내는 시간 (프레임)
     this.pushColor = [120, 220, 180]; // 밀리고 있는 물결의 색 (보통 물결은 흰색)
+    this.noiseLimit = 2.5;  // 한 비트 동안 간섭의 평균 세기(제곱)가 이보다 크면 그 비트가 틀어짐 (신호 자체는 0.5 → 간섭이 신호의 5배 넘게 셀 때)
     this.hitLevel = 12;     // 송수신기가 이만큼(px) 넘게 밀리면 그동안 받던 비트가 틀어짐
+  }
+
+  // 파동이 된 빗방울(송수신기)은 둘레에서 다른 파동들의 중첩이 더 강한 쪽으로 천천히 움직임
+  // 중첩의 세기 = 다른 파동을 모두 더한 값의 제곱. 양옆·앞뒤를 재서 더 센 쪽으로 기울어짐
+  // 순간 값은 빠르게 출렁이므로, 움직임(vx, vy)에 조금씩 쌓아 부드럽게 함
+  // 송수신기가 움직이면 그 송수신기가 보내는 파동의 중심도 함께 움직임
+  drift() {
+    let h = 6;
+    for (let n of this.nodes) {
+      let e = (x, y) => {
+        let w = this.waveAt(x, y, n);
+        return w * w;
+      };
+      let gx = (e(n.x + h, n.y) - e(n.x - h, n.y)) / (2 * h);
+      let gy = (e(n.x, n.y + h * this.squash) - e(n.x, n.y - h * this.squash)) / (2 * h);
+      n.vx = ((n.vx || 0) + gx * this.driftPull) * this.driftDamp;
+      n.vy = ((n.vy || 0) + gy * this.driftPull) * this.driftDamp;
+      let sp = Math.hypot(n.vx, n.vy);
+      if (sp > this.driftMax) {
+        n.vx *= this.driftMax / sp;
+        n.vy *= this.driftMax / sp;
+      }
+      n.x = constrain(n.x + n.vx, 0, width);
+      n.y = constrain(n.y + n.vy * this.squash, this.pos.y + 2, height - 2);
+      // 지나온 길 (그리기에서 꼬리로 씀): 4프레임마다 한 점, 최근 40개(약 2.7초)
+      if (frameCount % 4 === 0) {
+        n.trail = n.trail || [];
+        n.trail.push([n.x, n.y]);
+        if (n.trail.length > 40) n.trail.shift();
+      }
+    }
+    for (let s of this.sources) {
+      s.x = s.node.x;
+      s.y = s.node.y;
+    }
   }
 
   // (x, y)를 밟음: 그 자리에서 밀어내는 고리가 퍼지기 시작함
@@ -137,10 +178,13 @@ class Water extends Interactor {
   // 점 하나에 닿아 있는 모든 파동을 더함
   // 근원에서 멀수록 늦게 도착하고(delay = 거리 / 빠르기), 약하게 닿음
   // 계산을 줄이려고, 파동이 지금 지나가고 있는 고리 안이면서 닿는 거리(reach) 안의 점만 계산
-  waveAt(x, y) {
+  // skip: 이 송수신기가 보내는 파동은 빼고 더함 (자기 파동은 자기 자리에서 늘 가장 세니까)
+  // skipSrc: 이 파동도 빼고 더함 (RX가 받고 있는 파동을 빼면, 남는 것이 간섭)
+  waveAt(x, y, skip, skipSrc) {
     let sum = 0;
     let reach2 = this.reach * this.reach;
     for (let s of this.sources) {
+      if ((skip && s.node === skip) || s === skipSrc) continue;
       let dx = x - s.x;
       let dy = (y - s.y) / this.squash;
       let dd = dx * dx + dy * dy;
@@ -162,17 +206,36 @@ class Water extends Interactor {
         let d = this.groundDist(s, n);
         if (d > this.reach || d > front) continue;
         // bits: 실제로 읽은 비트 (처음엔 보낸 그대로, 밀리는 동안 받은 비트는 틀어짐)
-        n.rx = { src: s, start: frameCount, done: false, bits: s.bits.slice(), hits: [] };
+        // hits[i]: 그 비트가 틀어진 까닭 ("밀림" 또는 "간섭")
+        // noise: 매 프레임 RX 자리에 섞여 든 다른 파동 (받는 신호의 세기를 1로 본 값) / np: 비트마다 간섭의 세기를 모음
+        n.rx = { src: s, start: frameCount, done: false, bits: s.bits.slice(), hits: [], noise: [], np: [] };
       }
     }
     for (let n of this.nodes) {
       if (!n.rx || n.rx.done) continue;
+      let s = n.rx.src;
+      let t = frameCount - n.rx.start;
+      let i = Math.floor(t / this.bitLen);
+
+      // 간섭: RX 자리에서, 받고 있는 파동과 자기 파동을 뺀 나머지 파동들의 합
+      if (i < this.bitCount) {
+        let sa = s.amp / (1 + this.groundDist(s, n) / this.falloff); // 받는 신호의 세기
+        let q = this.waveAt(n.x, n.y, n, s) / sa;
+        n.rx.noise.push(q);
+        n.rx.np[i] = (n.rx.np[i] || 0) + q * q;
+        // 한 비트를 다 받은 순간: 그 비트 동안 간섭이 신호보다 셌으면 반대로 읽힘
+        if (t % this.bitLen === this.bitLen - 1 && !n.rx.hits[i] &&
+            n.rx.np[i] / this.bitLen > this.noiseLimit) {
+          n.rx.hits[i] = "간섭";
+          n.rx.bits[i] = 1 - n.rx.bits[i];
+        }
+      }
+
       // 받는 중에 발걸음에 밀리면, 그때 받던 비트의 물결이 흐트러져 반대로 읽힘
-      let i = Math.floor((frameCount - n.rx.start) / this.bitLen);
       if (i < this.bitCount && !n.rx.hits[i]) {
         let [ox, oy] = this.dispAt(n.x, n.y);
         if (Math.abs(ox) + Math.abs(oy) / this.squash > this.hitLevel) {
-          n.rx.hits[i] = true;
+          n.rx.hits[i] = "밀림";
           n.rx.bits[i] = 1 - n.rx.bits[i];
         }
       }
@@ -180,7 +243,6 @@ class Water extends Interactor {
       n.rx.done = true;
       this.sent++;
       // 읽은 그대로 다시 보냄 — 틀어진 비트도 그대로 전해짐
-      let s = n.rx.src;
       this.emit(n, n.rx.bits, s.gen + 1, s.amp * this.relay, frameCount + this.replyDelay);
     }
   }
@@ -198,6 +260,7 @@ class Water extends Interactor {
     }
     this.pushes = this.pushes.filter((p) => frameCount - p.born < this.pushLife);
     this.listen();
+    this.drift();
     // 발걸음에 밀린 자리는, 밀려 오기 전 자리의 물결을 보여줌 → 물결 무늬가 바깥으로 밀려난 것처럼 보임
     let any = this.pushes.length > 0;
     for (let dot of this.dots) {
