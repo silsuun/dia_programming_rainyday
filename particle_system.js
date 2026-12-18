@@ -1,6 +1,6 @@
 // 비의 방향들 (옆으로 가는 속도, -: 왼쪽 / +: 오른쪽) — 방향마다 한 겹의 비가 되어 겹쳐 내림
 const RAIN_DIRECTIONS = [-0.8, 0, 0.8];
-const BASE_RAIN = 2; // 항상 내리는 비의 양 (1당 방향마다 1초에 약 4방울)
+const BASE_RAIN = 0.7; // 항상 내리는 비의 양 (1당 방향마다 1초에 약 4방울)
 
 // 빗방울(Particle)들을 만들고, 움직이고, 지우는 파티클 시스템
 class ParticleSystem {
