@@ -9,150 +9,86 @@ class Interactor {
   show() {}
 }
 
-// 물 웅덩이: 빗방울이 모인 곳이자, 빗방울을 끌어들이는 attractor
-// 방울을 받을수록 면적이 커지고, 면적이 클수록 더 세게 끌어당김
-class Puddle extends Interactor {
-  // rx, ry: 처음 크기 / maxRx: 다 자랐을 때 가로 반지름
-  constructor(x, y, rx, ry, maxRx, light) {
-    super(x, y, light);
-    this.rx = rx;
-    this.ry = ry;
-    this.ratio = ry / rx;   // 납작한 정도 (자라도 그대로)
-    this.startRx = rx;      // 처음 크기 (얼마나 자랐는지 비교용)
-    this.maxRx = maxRx;
-    this.targetRx = rx;     // 방울을 받으면 먼저 커지고, rx가 서서히 따라감
-    this.strength = 0.5;    // 끌어당기는 힘
-    this.targetX = x;       // 방울이 많이 떨어진 쪽으로 중심이 옮겨감
-    this.growth = 40;       // 방울 하나가 늘리는 면적 (rx² 기준)
-    this.ripples = [];
+// 젖은 땅(수면): 빗방울이 부딪힌 자리가 파동의 근원(source)이 됨
+// 땅 위에 격자로 늘어선 점들이 지나가는 파동의 세기만큼 밝아지고 커짐
+// 여러 빗방울의 파동은 서로 더해짐 (중첩)
+class Water extends Interactor {
+  // top: 땅이 시작되는 높이 (그 아래가 수면)
+  constructor(top, light) {
+    super(0, top, light);
+    this.sources = [];      // 빗방울이 부딪힌 자리 { x, y, born }
+    this.speed = 1.5;       // 파동이 퍼지는 빠르기 (프레임당 px)
+    this.freq = 0.15;       // 한 자리에서 출렁이는 빠르기 (작을수록 물결 간격이 넓음)
+    this.decay = 12;        // 파동이 지나간 뒤 잦아드는 시간 (프레임)
+    this.tail = 4;          // 파동이 지나간 뒤 decay × tail 프레임까지만 계산 (그 뒤는 거의 0)
+    this.life = 100;        // 이 시간이 지난 근원은 지움 (프레임)
+    this.amp = 1.6;         // 빗방울 하나가 일으키는 파동의 세기
+    this.squash = 0.3;      // 원근감: 앞뒤 거리는 화면에서 이만큼 납작하게 보임
+
+    // 수면의 점들 (가로 10px, 세로 6px 간격)
+    this.dots = [];
+    for (let y = top + 4; y < height; y += 6) {
+      for (let x = 5; x < width; x += 10) {
+        this.dots.push({ x, y, wave: 0 });
+      }
+    }
   }
 
-  // 방울 하나만큼 면적이 늘어남 (반지름이 아니라 면적이 일정하게 늘어남)
-  // 방울이 떨어진 쪽(x)이 더 많이 넓어지고, 반대쪽 가장자리는 덜 움직임
-  absorb(x) {
-    let before = this.targetRx;
-    this.targetRx = min(sqrt(before * before + this.growth), this.maxRx);
-    let side = constrain((x - this.pos.x) / this.rx, -1, 1); // -1: 왼쪽 끝, 1: 오른쪽 끝
-    this.targetX += side * (this.targetRx - before);
-    this.targetX = constrain(this.targetX, this.targetRx, width - this.targetRx); // 화면 안에 머물기
+  interact(p) {
+    if (p.pos.y < p.groundY) return;
+    p.dead = true; // 땅에 닿은 방울은 사라지고, 그 자리가 파동의 근원이 됨
+    let x = p.pos.x, y = p.groundY;
+    if (x < 0 || x > width) return;
+    this.sources.push({ x, y, born: frameCount });
+    this.light.flash("drop", x, y, color(200, 220, 255), 8);
+  }
+
+  // 점 하나에 닿아 있는 모든 파동을 더함
+  // 근원에서 멀수록 늦게 도착하고(delay = 거리 / 빠르기), 약하게 닿음
+  // 계산을 줄이려고, 파동이 지금 지나가고 있는 고리(안쪽 반지름 ~ 바깥 반지름) 안의 점만 계산
+  waveAt(x, y) {
+    let sum = 0;
+    for (let s of this.sources) {
+      let dx = x - s.x;
+      let dy = (y - s.y) / this.squash;
+      let dd = dx * dx + dy * dy;
+      if (dd > s.outer2 || dd < s.inner2) continue; // 아직 도착 전이거나, 이미 잦아듦
+      let d = Math.sqrt(dd);
+      let t = s.age - d / this.speed; // 파동이 이 점에 도착한 뒤 지난 시간
+      sum += this.amp * Math.sin(t * this.freq) * Math.exp(-t / this.decay) / (1 + d / 80);
+    }
+    return sum;
   }
 
   update() {
-    this.pos.x = lerp(this.pos.x, this.targetX, 0.05);
-    this.rx = lerp(this.rx, this.targetRx, 0.05);
-    this.ry = this.rx * this.ratio;
-  }
-
-  // 힘 = strength × 면적 / 거리² → 웅덩이가 커질수록 더 멀리서도 끌려옴
-  attract(p) {
-    if (this.contains(p.pos.x, p.groundY)) return; // 이미 웅덩이 위에 있음
-    let dx = this.pos.x - p.pos.x;
-    let dy = this.pos.y - p.groundY; // 땅 위의 앞뒤 거리
-    let d = max(sqrt(dx * dx + dy * dy), 30);
-    let f = min((this.strength * this.rx * this.ry) / (d * d), 0.3);
-    p.applyForce(createVector((f * dx) / d, 0)); // 옆으로 휘어짐
-    p.groundY += dy * f * 0.5;                   // 떨어질 깊이도 웅덩이 쪽으로
-  }
-
-  contains(x, y) {
-    let dx = (x - this.pos.x) / this.rx;
-    let dy = (y - this.pos.y) / this.ry;
-    return dx * dx + dy * dy < 1;
-  }
-
-  interact(p) {
-    if (p.pos.y < p.groundY) {
-      this.attract(p); // 아직 떨어지는 중
-      return;
+    this.sources = this.sources.filter((s) => frameCount - s.born < this.life);
+    for (let s of this.sources) {
+      s.age = frameCount - s.born;
+      let outer = s.age * this.speed;
+      let inner = max(0, (s.age - this.decay * this.tail) * this.speed);
+      s.outer2 = outer * outer;
+      s.inner2 = inner * inner;
     }
-    p.dead = true; // 땅에 닿은 방울은 사라짐
-    let x = p.pos.x, y = p.groundY;
-    if (!this.contains(x, y)) return; // 웅덩이 밖 맨땅
-
-    this.absorb(x);
-    this.ripples.push({ x, y, born: millis() });
-    this.light.flash("drop", x, y, color(200, 220, 255), 10); // 떨어진 순간 작게 반짝
+    for (let dot of this.dots) dot.wave = this.waveAt(dot.x, dot.y);
   }
 
-  // 웅덩이 모양으로 잘라서 그리기 (가로등 그림자가 웅덩이 밖으로 안 나가게)
-  clip(drawFn) {
+  // 밝기를 8단계로 나눠 단계마다 한 번에 칠함 (점 1500개를 빠르게 그리기)
+  show() {
     let ctx = drawingContext;
-    ctx.save();
-    ctx.beginPath();
-    ctx.ellipse(this.pos.x, this.pos.y, this.rx, this.ry, 0, 0, TWO_PI);
-    ctx.clip();
-    drawFn();
-    ctx.restore();
-  }
-
-  show() {
-    noStroke();
-    fill(10, 12, 22);
-    ellipse(this.pos.x, this.pos.y, this.rx * 2, this.ry * 2);
-    // 하늘이 희미하게 비친 수면
-    fill(40, 50, 80, 40);
-    ellipse(this.pos.x, this.pos.y - this.ry * 0.3, this.rx * 1.6, this.ry * 0.8);
-  }
-
-  // 물결: 원근감 때문에 납작한 타원이 1초 동안 퍼짐
-  showRipples() {
-    let now = millis();
-    noFill();
-    strokeWeight(1);
-    for (let i = this.ripples.length - 1; i >= 0; i--) {
-      let r = this.ripples[i];
-      let t = (now - r.born) / 1000;
-      if (t >= 1) {
-        this.ripples.splice(i, 1);
-        continue;
-      }
-      stroke(200, 215, 240, 160 * (1 - t));
-      ellipse(r.x, r.y, 6 + 50 * t, (6 + 50 * t) * 0.3);
+    let paths = [];
+    for (let i = 0; i < 8; i++) paths.push(new Path2D());
+    for (let dot of this.dots) {
+      let a = min(abs(dot.wave), 1);
+      let far = map(dot.y, this.pos.y, height, 0.5, 1); // 먼 쪽(위)일수록 작게
+      let r = (0.5 + 2 * a) * far;
+      let path = paths[min(floor(a * 8), 7)];
+      path.moveTo(dot.x + r, dot.y);
+      path.arc(dot.x, dot.y, r, 0, TWO_PI);
     }
-    noStroke();
-  }
-}
-
-// 물에 비친 가로등: 웅덩이가 넓어지면 가장자리에 하나씩 늘어남 (끌어당기지 않고 빛나기만 함)
-class Lamp extends Interactor {
-  constructor(x, y, light) {
-    super(x, y, light);
-    this.r = 40;          // 이 거리 안을 지나가면 살짝 밝아짐
-    // 대부분 주황빛 나트륨등, 가끔 하얀 등
-    this.col = random() < 0.8 ? color(255, random(150, 200), random(60, 110)) : color(210, 225, 255);
-    this.seed = random(1000);
-    this.grow = 0;        // 0 → 1: 처음 생길 때 서서히 켜짐
-    this.boost = 0;       // 방울이 가까이 지나가면 잠깐 밝아짐
-  }
-
-  interact(p) {
-    if (this.pos.dist(p.pos) < this.r) this.boost = max(this.boost, 0.5);
-  }
-
-  show() {
-    this.grow = min(this.grow + 0.04, 1);
-    this.boost *= 0.94;
-
-    let a = this.grow * (0.75 + 0.25 * this.boost);
-    let s = 0.6 + 0.4 * this.grow + 0.3 * this.boost;
-    let r = red(this.col), g = green(this.col), b = blue(this.col);
-    let x = this.pos.x, y = this.pos.y;
-    let t = frameCount * 0.06;
-
-    blendMode(ADD);
-    noStroke();
-    // 수면에 번진 빛
-    for (let k = 3; k >= 1; k--) {
-      fill(r, g, b, (70 * a) / k);
-      ellipse(x, y, 34 * k * s, 10 * k * s);
+    for (let i = 0; i < 8; i++) {
+      let v = round(map(i, 0, 7, 40, 255));
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fill(paths[i]);
     }
-    // 아래로 길게 늘어지며 흔들리는 반사 기둥
-    for (let i = 0; i < 12; i++) {
-      let w = (18 - i * 1.2) * s * (0.7 + 0.6 * noise(this.seed, i * 0.4, t));
-      let off = sin(t * 1.3 + i * 0.8 + this.seed) * (1 + i * 0.3);
-      fill(r, g, b, 190 * a * (1 - i / 12));
-      rect(x - w / 2 + off, y + i * 4, w, 2.5);
-    }
-    blendMode(BLEND);
   }
 }
