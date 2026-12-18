@@ -5,7 +5,8 @@
 // - 보내는 정보: 처음 보낸 빗방울의 번호 (8비트)
 // - 하늘의 패널: 지금 한 송수신기가 받고 있는 파형과, 그 파형에서 읽어낸 비트
 // - 비는 여러 방향으로 겹쳐 내리고, 처음부터 계속 내리고 있음
-// - 마우스 누르기: 그 둘레에 비를 더하기 (땅을 누르면 바로 그 자리에 파동) / 마우스 휠: 더하는 양
+// - 하늘 누르기: 그 둘레에 비를 더하기 / 마우스 휠: 더하는 양
+// - 수면 클릭: 발이 생겨 화면을 한 번 가로질러 걸어가며, 디딜 때마다 빗방울이 만든 물결을 밀어내 흐트러뜨림
 
 let ps;     // 빗방울 파티클 시스템
 let water;  // 파동이 퍼지는 젖은 땅
@@ -33,12 +34,16 @@ function draw() {
 
   // 비는 항상 내리고, 누르고 있는 동안 마우스 둘레에 비가 더해짐
   ps.rain();
-  if (mouseIsPressed) ps.drip(mouseX, mouseY);
+  // 하늘(수면보다 위)을 누를 때만 비가 더해짐 — 수면을 누르면 발걸음만
+  if (mouseIsPressed && mouseY <= water.pos.y) ps.drip(mouseX, mouseY);
+
+  walk();
 
   water.update();
   water.show();
   pickWatch();
   drawBox();
+  drawWalker();
   drawWatched();
   light.show();
   ps.run([water]);
@@ -62,6 +67,49 @@ function drawNight() {
   g.addColorStop(1, "#10121a");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, width, height);
+}
+
+// 걷는 발(repeller): 수면을 클릭하면 그 자리에서 생겨, 먼 쪽 가장자리를 향해 가로로 걸어감
+// 발이 땅을 디딜 때마다 둘레의 물결을 밀어냄 — 웅덩이를 밟고 지나가는 것처럼
+// 화면을 한 번 가로질러 나가면 사라짐
+let walker = null;
+const STEP_LEN = 16;    // 한 발짝의 길이 (px)
+const STEP_TIME = 16;   // 한 발짝에 걸리는 시간 (프레임)
+const STEP_PUSH = 28;   // 한 발짝이 물결을 밀어내는 거리 (px)
+
+function mousePressed() {
+  if (mouseY <= water.pos.y) return;
+  let dir = mouseX < width / 2 ? 1 : -1; // 왼쪽을 누르면 오른쪽으로, 오른쪽을 누르면 왼쪽으로
+  walker = { x: mouseX, y: mouseY, dir, foot: 1, next: frameCount, prints: [] };
+}
+
+function walk() {
+  if (!walker) return;
+  let w = walker;
+  w.prints = w.prints.filter((p) => frameCount - p.born < 40);
+  // 화면 밖으로 나가고 발자국도 다 사라지면 발도 사라짐
+  if (w.x < -10 || w.x > width + 10) {
+    if (w.prints.length === 0) walker = null;
+    return;
+  }
+  if (frameCount < w.next) return;
+  w.x += w.dir * STEP_LEN;
+  // 왼발·오른발: 걷는 방향의 옆(앞뒤)으로 번갈아 조금 비켜 디딤
+  let fx = w.x, fy = w.y + 2 * w.foot;
+  water.push(fx, fy, STEP_PUSH);
+  w.prints.push({ x: fx, y: fy, born: frameCount });
+  w.foot *= -1;
+  w.next = frameCount + STEP_TIME;
+}
+
+// 발자국: 디딘 자리가 잠깐 보였다 사라짐
+function drawWalker() {
+  if (!walker) return;
+  noStroke();
+  for (let p of walker.prints) {
+    fill(255, 160 * (1 - (frameCount - p.born) / 40));
+    ellipse(p.x, p.y, 6, 3);
+  }
 }
 
 // 마우스 둘레의 네모 칸: 이 안에 떨어진 빗방울들의 통신만 패널에 보여줌
@@ -162,29 +210,45 @@ function drawScope() {
   fill(RX_COLOR);
   text("RX", x0 + 40, y0);
 
-  // 받은 만큼의 파형
+  // 받은 만큼의 파형 — RX가 실제로 받은 물결 (발걸음에 밀린 칸은 반대 비트의 물결로 바뀜)
+  let rxb = n.rx.bits;
   noFill();
   stroke(RX_COLOR);
   strokeWeight(1.5);
   beginShape();
+  let phase = 0;
+  let step = water.duration / w;
   for (let px = 0; px <= (t / water.duration) * w; px++) {
-    vertex(x0 + px, mid - water.signal(s, (px / w) * water.duration) * 20);
+    let i = min(floor((px * step) / water.bitLen), water.bitCount - 1);
+    vertex(x0 + px, mid - Math.sin(phase) * 20);
+    phase += (rxb[i] ? water.freq1 : water.freq0) * step;
   }
   endShape();
   strokeWeight(1);
 
-  // 칸마다 읽은 비트
-  noStroke();
+  // 칸마다 읽은 비트 — 밀려서 틀어진 비트는 그 칸 위에 선, 아래에 "밀림"
   textAlign(CENTER, BASELINE);
-  textSize(14);
   for (let i = 0; i < got; i++) {
+    let cx = x0 + i * bw + bw / 2;
+    noStroke();
+    textSize(14);
     fill(255);
-    text(s.bits[i], x0 + i * bw + bw / 2, mid + 42);
+    text(rxb[i], cx, mid + 42);
+    if (n.rx.hits[i]) {
+      textSize(10);
+      fill(255, 110);
+      text("밀림", cx, mid + 56);
+      stroke(255, 120);
+      line(x0 + i * bw + 4, mid + 28, x0 + (i + 1) * bw - 4, mid + 28);
+    }
   }
+  noStroke();
   if (n.rx.done) {
     textAlign(LEFT, BASELINE);
+    textSize(14);
     fill(255, 160);
-    text("= " + parseInt(s.bits.join(""), 2), x0 + w + 10, mid + 42);
+    let got_ = parseInt(rxb.join(""), 2), sent = parseInt(s.bits.join(""), 2);
+    text("= " + got_ + (got_ !== sent ? "  (보낸 건 " + sent + ")" : ""), x0 + w + 10, mid + 42);
   }
 }
 

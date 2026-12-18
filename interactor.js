@@ -33,13 +33,13 @@ class Water extends Interactor {
     this.speed = 2;       // 파동이 퍼지는 빠르기 (프레임당 px)
     this.reach = 120;       // 파동이 닿는 거리 (땅 위 px) — 이 안의 송수신기만 받을 수 있음
     this.tail = 10;         // 다 보낸 뒤 잦아드는 시간 (프레임)
-    this.amp = 1.4;     // 빗방울 하나가 일으키는 파동의 세기
+    this.amp = 0.9;    // 빗방울 하나가 일으키는 파동의 세기
     this.falloff = 60;      // 멀어질수록 약해지는 정도 (작을수록 빨리 약해짐)
     this.squash = 0.3;      // 원근감: 앞뒤 거리는 화면에서 이만큼 납작하게 보임
     this.replyDelay = 8;    // 다 받고 나서 다시 보내기까지 (프레임)
     this.relay = 0.7;       // 다시 보낼 때마다 파동의 세기가 이만큼 줄어듦
     this.maxGen = 2;        // 처음 보낸 정보가 몇 번까지 이어서 전달되는지
-    this.maxSources = 8;    // 동시에 보낼 수 있는 파동의 수 (차 있으면 빗방울은 받기만 함)
+    this.maxRelays = 6;     // 동시에 다시 보내는(중계) 파동의 수 — 떨어진 빗방울의 파동은 제한 없음
     this.nodeLife = 400;   // 송수신기가 남아 있는 시간 (프레임)
 
     // 수면의 점들 (가로 6px, 세로 4px 간격 — 1과 0의 물결 간격 차이가 보이도록 촘촘하게)
@@ -49,6 +49,36 @@ class Water extends Interactor {
         this.dots.push({ x, y, wave: 0 });
       }
     }
+
+    // 밀어내기: 수면을 밟는 발걸음 하나하나가 고리 모양으로 퍼지며 물결의 흐름을 바깥으로 밀어냄
+    this.pushes = [];       // 발걸음 { x, y, born, str }
+    this.pushSpeed = 2;     // 밀어내는 고리가 퍼지는 빠르기 (땅 위 px/프레임)
+    this.pushWidth = 15;    // 밀어내는 고리의 두께 (땅 위 px) — 좁게: 밀리는 영역은 작게
+    this.pushLife = 35;    // 한 발걸음이 밀어내는 시간 (프레임)
+    this.pushColor = [120, 220, 180]; // 밀리고 있는 물결의 색 (보통 물결은 흰색)
+    this.hitLevel = 12;     // 송수신기가 이만큼(px) 넘게 밀리면 그동안 받던 비트가 틀어짐
+  }
+
+  // (x, y)를 밟음: 그 자리에서 밀어내는 고리가 퍼지기 시작함
+  push(x, y, str) {
+    this.pushes.push({ x, y, born: frameCount, str });
+  }
+
+  // (x, y)가 발걸음들에 밀려난 정도 [화면 x, 화면 y] — 고리가 지나갈 때 바깥쪽으로 가장 많이 밀림
+  dispAt(x, y) {
+    let ox = 0, oy = 0;
+    for (let p of this.pushes) {
+      let age = frameCount - p.born;
+      let dx = x - p.x;
+      let dy = (y - p.y) / this.squash;
+      let d = Math.sqrt(dx * dx + dy * dy);
+      let k = (d - age * this.pushSpeed) / this.pushWidth;
+      if (k > 2 || k < -2 || d < 0.001) continue;
+      let a = p.str * Math.exp(-k * k) * (1 - age / this.pushLife);
+      ox += (dx / d) * a;
+      oy += (dy / d) * a * this.squash;
+    }
+    return [ox, oy];
   }
 
   // 번호 → 8비트 이진수 (예: 12 → [0,0,0,0,1,1,0,0])
@@ -60,7 +90,8 @@ class Water extends Interactor {
 
   // 송수신기 node가 bits를 실은 파동을 born 프레임부터 보냄
   emit(node, bits, gen, amp, born) {
-    if (this.sources.length >= this.maxSources) return; // 이미 많이 보내는 중이면 보내지 않음
+    // 다시 보내는 파동은 너무 많이 겹치지 않게 수를 제한 (떨어진 빗방울은 항상 보냄)
+    if (gen > 0 && this.sources.filter((s) => s.gen > 0).length >= this.maxRelays) return;
     // 비트가 바뀌어도 파동이 끊기지 않도록, 비트마다 시작 위상을 미리 더해 둠
     let phases = [0];
     for (let b of bits) phases.push(phases[phases.length - 1] + (b ? this.freq1 : this.freq0) * this.bitLen);
@@ -130,15 +161,27 @@ class Water extends Interactor {
         if (n.rx || n === s.node) continue;
         let d = this.groundDist(s, n);
         if (d > this.reach || d > front) continue;
-        n.rx = { src: s, start: frameCount, done: false };
+        // bits: 실제로 읽은 비트 (처음엔 보낸 그대로, 밀리는 동안 받은 비트는 틀어짐)
+        n.rx = { src: s, start: frameCount, done: false, bits: s.bits.slice(), hits: [] };
       }
     }
     for (let n of this.nodes) {
-      if (!n.rx || n.rx.done || frameCount - n.rx.start < this.duration) continue;
+      if (!n.rx || n.rx.done) continue;
+      // 받는 중에 발걸음에 밀리면, 그때 받던 비트의 물결이 흐트러져 반대로 읽힘
+      let i = Math.floor((frameCount - n.rx.start) / this.bitLen);
+      if (i < this.bitCount && !n.rx.hits[i]) {
+        let [ox, oy] = this.dispAt(n.x, n.y);
+        if (Math.abs(ox) + Math.abs(oy) / this.squash > this.hitLevel) {
+          n.rx.hits[i] = true;
+          n.rx.bits[i] = 1 - n.rx.bits[i];
+        }
+      }
+      if (frameCount - n.rx.start < this.duration) continue;
       n.rx.done = true;
-      let s = n.rx.src;
       this.sent++;
-      this.emit(n, s.bits, s.gen + 1, s.amp * this.relay, frameCount + this.replyDelay);
+      // 읽은 그대로 다시 보냄 — 틀어진 비트도 그대로 전해짐
+      let s = n.rx.src;
+      this.emit(n, n.rx.bits, s.gen + 1, s.amp * this.relay, frameCount + this.replyDelay);
     }
   }
 
@@ -153,27 +196,46 @@ class Water extends Interactor {
       s.outer2 = s.age < 0 ? -1 : outer * outer;
       s.inner2 = inner * inner;
     }
+    this.pushes = this.pushes.filter((p) => frameCount - p.born < this.pushLife);
     this.listen();
-    for (let dot of this.dots) dot.wave = this.waveAt(dot.x, dot.y);
+    // 발걸음에 밀린 자리는, 밀려 오기 전 자리의 물결을 보여줌 → 물결 무늬가 바깥으로 밀려난 것처럼 보임
+    let any = this.pushes.length > 0;
+    for (let dot of this.dots) {
+      let [ox, oy] = any ? this.dispAt(dot.x, dot.y) : [0, 0];
+      dot.wave = this.waveAt(dot.x - ox, dot.y - oy);
+      dot.pushed = Math.abs(ox) + Math.abs(oy); // 밀린 정도 (그리기에서 색을 바꾸는 데 씀)
+      dot.ox = ox; // 점 자체도 밀린 만큼 옮겨 그림 → 발 둘레가 비고 바깥에 점이 몰림
+      dot.oy = oy;
+    }
   }
 
   // 밝기를 8단계로 나눠 단계마다 한 번에 칠함 (점 수천 개를 빠르게 그리기)
   show() {
     let ctx = drawingContext;
-    let paths = [];
-    for (let i = 0; i < 8; i++) paths.push(new Path2D());
+    let paths = [], pushed = []; // 보통 물결(흰색) / 발걸음에 밀리고 있는 물결(다른 색)
+    for (let i = 0; i < 8; i++) {
+      paths.push(new Path2D());
+      pushed.push(new Path2D());
+    }
     for (let dot of this.dots) {
-      let a = min(abs(dot.wave), 1);
+      let isPushed = dot.pushed > 2;
+      // 밀리는 곳은 물결이 약해도 조금 보이게 함
+      let a = min(abs(dot.wave) + (isPushed ? 0.25 : 0), 1);
       let far = map(dot.y, this.pos.y, height, 0.5, 1); // 먼 쪽(위)일수록 작게
       let r = (0.4 + 1.5 * a) * far;
-      let path = paths[min(floor(a * 8), 7)];
-      path.moveTo(dot.x + r, dot.y);
-      path.arc(dot.x, dot.y, r, 0, TWO_PI);
+      let path = (isPushed ? pushed : paths)[min(floor(a * 8), 7)];
+      let x = dot.x + (dot.ox || 0), y = dot.y + (dot.oy || 0);
+      path.moveTo(x + r, y);
+      path.arc(x, y, r, 0, TWO_PI);
     }
     for (let i = 0; i < 8; i++) {
       let v = round(map(i, 0, 7, 40, 255));
       ctx.fillStyle = `rgb(${v},${v},${v})`;
       ctx.fill(paths[i]);
+      let k = map(i, 0, 7, 0.35, 1);
+      let [cr, cg, cb] = this.pushColor;
+      ctx.fillStyle = `rgb(${round(cr * k)},${round(cg * k)},${round(cb * k)})`;
+      ctx.fill(pushed[i]);
     }
   }
 }
