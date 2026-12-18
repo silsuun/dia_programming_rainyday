@@ -94,9 +94,9 @@ function pickWatch() {
 function drawBox() {
   noFill();
   stroke(255, 70);
-  strokeWeight(1);
-  rect(mouseX - BOX_W , mouseY - BOX_H , BOX_W, BOX_H);
-  
+  strokeWeight(3);
+  rect(mouseX - BOX_W / 2, mouseY - BOX_H / 2, BOX_W, BOX_H); // 마우스가 가운데
+}
 
 // 패널에서 보고 있는 수신: 땅 위에서 보낸 곳(TX)과 받는 곳(RX)을 표시
 function drawWatched() {
